@@ -25,9 +25,10 @@ const assignedInput = document.getElementById("assignedInput");
 const statusInput = document.getElementById("statusInput");
 const priorityInput = document.getElementById("priorityInput");
 const kanbanBoard = document.getElementById("kanbanBoard");
+const boardTabs = document.getElementById("boardTabs");
 
 //Referencias al tablero
-const boardTitle = document.getElementById("boardTitle");
+//const boardTitle = document.getElementById("boardTitle");
 const boardList = document.getElementById("boardList");
 const boardInput = document.getElementById("boardInput");
 const addBoardBtn = document.getElementById("addBoardBtn");
@@ -40,6 +41,9 @@ const userInfo = document.getElementById("userInfo");
 //Variable global para el id del tablero actual
 let currentBoardId = null;
 let currentUser = null;
+let listeners = {};
+
+//Estados dispinibles de las tareas
 const STATUSES = ["Pendiente", "En Progreso", "Bloqueado", "Hecho"];
 
 //Funciones para login y logout con Google
@@ -64,7 +68,7 @@ auth.onAuthStateChanged((user) => {
         addBoardBtn.disabled = false;
         boardList.disabled = false;
         loadBoards();
-        loadTasks();
+        //loadTasks();
     } else {
         currentUser = null;
         userInfo.textContent = "No Autenticado";
@@ -74,7 +78,7 @@ auth.onAuthStateChanged((user) => {
         addBoardBtn.disabled = true;
         boardList.disabled = true;
         boardList.innerHTML = "";
-        boardTitle.textContent = "Inicia sesion para ver tus tableros";
+        //boardTitle.textContent = "Inicia sesion para ver tus tableros";
         taskInput.disabled = true;
         addTaskBtn.disabled = true;
         pendingTask.innerHTML = "";
@@ -100,10 +104,52 @@ const loadBoards = () => {
         const li = document.createElement("li");
         li.classList = "list-group-item list-group-item-action";
         li.textContent = board.name;
-        li.onclick = () => selectBoard(doc.id, board.name);
+        li.onclick = () => openBoard(doc.id, board.name);
+        //li.onclick = () => selectBoard(doc.id, board.name);
         boardList.appendChild(li);
     });
 });
+}
+
+//Abrir la pestaña correspondiente al tablero
+const openBoard = (id, name) => {
+    currentBoardId = id;
+    if (!document.getElementById(`tab-${id}`)) {
+        const li = document.createElement("li");
+        li.className = "nav-item";
+        li.innerHTML = 
+        `
+        <button class="nav-link" id="tab-${id}" data-id="${id}">${name} ❌ </button>
+        `
+        boardTabs.appendChild(li);
+        li.querySelector('button').addEventListener('click', (e) => {
+            if (e.offsetX < e.target.offsetWidth - 20) {
+                li.remove();
+                if (listeners[id]) {
+                    listeners[id]();
+            }
+            if (boardTabs.children.length > 0) {
+                const nextTab = boardTabs.children[0].querySelector('button');
+                openBoard(nextTab.dataset.id, nextTab.textContent.replace(' ❌', ''));
+            } else {
+                resetKanban();
+            }
+        } else {
+            setActiveTab(id);
+            }
+        });
+    }
+    setActiveTab(id);
+}
+
+//Funcion para activar la pestaña
+const setActiveTab = (id) => {
+    document.querySelectorAll('#boardTabs .nav-link').forEach((btn)=> btn.classList.remove('active'));
+    document.getElementById(`tab-${id}`).classList.add('active');
+    currentBoardId = id;
+    enableTaskForm();
+    renderKanban();
+    loadTasks(id);
 }
 
 db.collection("boards").onSnapshot((tableros) => {
@@ -121,10 +167,10 @@ db.collection("boards").onSnapshot((tableros) => {
 //Seleccionar Tablero
 const selectBoard = (id, name) => {
     currentBoardId = id;
-    boardTitle.textContent = `${name}`;
+    //boardTitle.textContent = `${name}`;
     enableTaskForm();
     renderKanban();
-    loadTasks();
+    loadTasks(id);
 }
 
 //Funcion para habilitar el formulario de tareas
@@ -201,8 +247,12 @@ addTaskBtn.addEventListener("click", async() => {
 });
 
 //Funcion para escuchar en tiempo real la BD
-const loadTasks = () => {
-    db.collection("tasks")
+const loadTasks = (boardId) => {
+    if (listeners[boardId]) {
+        listeners[boardId]();
+    }
+    
+    listeners[boardId] = db.collection("tasks")
     .where('boardId', '==', currentBoardId)
     .where('userId', '==', currentUser.uid)
     .onSnapshot(snapshot => {
@@ -272,4 +322,12 @@ const renderKanban = () => {
             updateTaskStatus(taskId, status);
         });
     });
+}
+
+//Funcion para limpiar el Kanban
+const resetKanban = () => {
+    kanbanBoard.innerHTML = 
+    `
+    <p class="text-center mb-4" text-muted>Selecicona un tablero para comenzar</p>
+    `
 }
