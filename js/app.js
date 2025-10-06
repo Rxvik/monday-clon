@@ -24,6 +24,7 @@ const doneTask = document.getElementById("doneTask");
 const assignedInput = document.getElementById("assignedInput");
 const statusInput = document.getElementById("statusInput");
 const priorityInput = document.getElementById("priorityInput");
+const kanbanBoard = document.getElementById("kanbanBoard");
 
 //Referencias al tablero
 const boardTitle = document.getElementById("boardTitle");
@@ -39,6 +40,7 @@ const userInfo = document.getElementById("userInfo");
 //Variable global para el id del tablero actual
 let currentBoardId = null;
 let currentUser = null;
+const STATUSES = ["Pendiente", "En Progreso", "Bloqueado", "Hecho"];
 
 //Funciones para login y logout con Google
 loginBtn.addEventListener("click", async() => {
@@ -80,16 +82,18 @@ auth.onAuthStateChanged((user) => {
     }
 });
 
+//Crear Tableros
 addBoardBtn.addEventListener("click", async() => {
     const name = boardInput.value.trim();
-    if (name) {
-        await db.collection("boards").add({name});
+    if (name && currentUser) {
+        await db.collection("boards").add({name, userId: currentUser.uid});
         boardInput.value = "";
     }
 });
 
+//Cargar Tableros
 const loadBoards = () => {
-    db.collection("boards").onSnapshot((tableros) => {
+    db.collection("boards").where('userId', '==', currentUser.uid).onSnapshot((tableros) => {
     boardList.innerHTML = "";
     tableros.forEach((doc) => {
         const board = doc.data();
@@ -114,10 +118,12 @@ db.collection("boards").onSnapshot((tableros) => {
     });
 });
 
+//Seleccionar Tablero
 const selectBoard = (id, name) => {
     currentBoardId = id;
     boardTitle.textContent = `${name}`;
     enableTaskForm();
+    renderKanban();
     loadTasks();
 }
 
@@ -196,37 +202,74 @@ addTaskBtn.addEventListener("click", async() => {
 
 //Funcion para escuchar en tiempo real la BD
 const loadTasks = () => {
-    db.collection("tasks").where('boardId', '==', currentBoardId).onSnapshot((tasks) => {
-        pendingTask.innerHTML = "";
-        doneTask.innerHTML = "";
-        tasks.forEach((doc) => {
+    db.collection("tasks")
+    .where('boardId', '==', currentBoardId)
+    .where('userId', '==', currentUser.uid)
+    .onSnapshot(snapshot => {
+        document.querySelectorAll(".kanban-col").forEach(col => col.innerHTML = "");
+        snapshot.forEach(doc => {
             const task = doc.data();
-            const li = document.createElement("li");
-            li.className = "list-group-item";
-            //Card de tarea
-            li.innerHTML = `
-                <div class="d-flex justify-content-between align-items-center">
-                    <div>
-                        <strong>${task.text}</strong>
-                        <small>🥷 ${task.assigned}</small>
-                        <span class="badge bg-${getStatusColor(task.status)}">${task.status}
-                        </span>
-                        <span class="badge bg-${getpriorityColor(task.priority)}">${task.priority}
-                        </span>
-                    </div>
-                    <div>
-                        <button class="btn btn-sm btn-danger">🗑️</button>
-                    </div>
-                </div>
-            `;
+            const card = document.createElement("div");
+            card.className = "card p-2 kanban-task";
+            card.draggable = true;
+            card.dataset.taskId = doc.id;
+            card.innerHTML = 
+            `
+            <strong>${task.text}</strong>
+            <small>🥷 ${task.assigned}</small>
+            <span class="badge bg-${getStatusColor(task.status)}">${task.status}</span>
+            <span class="badge bg-${getpriorityColor(task.priority)}">${task.priority}</span>
+            <button class="btn btn-sm btn-danger">🗑️</button>
+            `
+            //Drag Events
+            card.addEventListener("dragstart", (e) => {
+                e.dataTransfer.setData("taskId", doc.id);
+            });
+            card.querySelector("button").onclick = () => db.collection("tasks").doc(doc.id).delete();
 
-            li.querySelector("button").onclick = () => db.collection("tasks").doc(doc.id).delete();
-            
-            if (task.done) {
-                doneTask.appendChild(li);
-            } else {
-                pendingTask.appendChild(li);
+            const col = document.querySelector(`.kanban-col[data-status='${task.status}']`);
+            if (col) {
+                col.appendChild(card);
             }
+        });
+    });
+}
+
+//Actualizar estado de tarea
+const updateTaskStatus = (taskId, newstatus) => {
+    db.collection("tasks").doc(taskId).update({ 
+        status: newstatus,
+        done: newstatus === "Hecho"
+    });
+}
+
+//Renderizar Kanban
+const renderKanban = () => {
+    kanbanBoard.innerHTML = "";
+    STATUSES.forEach((status) => {
+        const col = document.createElement("div");
+        col.className = "col-md-3";
+        col.innerHTML = 
+        `
+        <h5 class="text-center">${status}</h5>
+        <div class="kanban-col" style = 'min-height: 300px;' data-status = '${status}'></div>
+        `
+        kanbanBoard.appendChild(col);
+
+        //Eventos Drag & Drop
+        const dropZone = col.querySelector(".kanban-col");
+        dropZone.addEventListener("dragover", (e) => {
+            e.preventDefault();
+            dropZone.classList.add("drag-over");
+        });
+        dropZone.addEventListener("dragleave", () => {
+            dropZone.classList.remove("drag-over");
+        });
+        dropZone.addEventListener("drop", (e) => {
+            e.preventDefault();
+            dropZone.classList.remove("drag-over");
+            const taskId = e.dataTransfer.getData("taskId");
+            updateTaskStatus(taskId, status);
         });
     });
 }
